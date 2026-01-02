@@ -15,6 +15,22 @@ export interface TokenTransfer {
   mint: string;
 }
 
+export interface TokenBalanceChange {
+  userAccount: string;
+  tokenAccount: string;
+  rawTokenAmount: {
+    tokenAmount: string;
+    decimals: number;
+  };
+  mint: string;
+}
+
+export interface AccountData {
+  account: string;
+  nativeBalanceChange: number;
+  tokenBalanceChanges: TokenBalanceChange[];
+}
+
 export interface EnhancedTransaction {
   description: string;
   type: string;
@@ -26,7 +42,7 @@ export interface EnhancedTransaction {
   timestamp: number;
   nativeTransfers: NativeTransfer[] | null;
   tokenTransfers: TokenTransfer[] | null;
-  accountData: any[];
+  accountData: AccountData[];
   transactionError: any | null;
   instructions: any[];
   events: any;

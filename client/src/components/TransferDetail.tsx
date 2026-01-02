@@ -7,7 +7,7 @@
 import { X, ExternalLink, Copy } from "lucide-react";
 import { toast } from "sonner";
 import type { TransferDisplay } from "@/types/transfer";
-import { cn, copyToClipboard, formatFullDate, lamportsToSol } from "@/lib/utils";
+import { cn, copyToClipboard, formatFullTimestamp, formatSolAmount, formatTokenAmount, getSolscanUrl, getSolscanAddressUrl } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
 interface TransferDetailProps {
@@ -20,8 +20,8 @@ export default function TransferDetail({ transfer, onClose }: TransferDetailProp
   
   const isIncoming = transfer.type === 'incoming';
   const displayAmount = transfer.transferType === 'SOL' 
-    ? lamportsToSol(transfer.amount) 
-    : transfer.amount.toLocaleString();
+    ? formatSolAmount(transfer.amount) 
+    : formatTokenAmount(transfer.amount);
   
   const handleCopy = async (text: string, label: string) => {
     const success = await copyToClipboard(text);
@@ -168,7 +168,7 @@ export default function TransferDetail({ transfer, onClose }: TransferDetailProp
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="text-sm text-muted-foreground uppercase tracking-wide font-semibold">Timestamp</label>
-              <div className="mono text-sm mt-2">{formatFullDate(transfer.timestamp)}</div>
+              <div className="mono text-sm mt-2">{formatFullTimestamp(transfer.timestamp)}</div>
             </div>
             
             <div>

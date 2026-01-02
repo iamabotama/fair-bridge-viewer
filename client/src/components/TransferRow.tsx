@@ -6,7 +6,7 @@
 import { ArrowDownLeft, ArrowUpRight, Copy } from "lucide-react";
 import { toast } from "sonner";
 import type { TransferDisplay } from "@/types/transfer";
-import { cn, copyToClipboard, formatTimestamp, lamportsToSol, truncateHash } from "@/lib/utils";
+import { cn, copyToClipboard, formatTimestamp, formatSolAmount, shortenAddress, formatTokenAmount } from "@/lib/utils";
 
 interface TransferRowProps {
   transfer: TransferDisplay;
@@ -16,8 +16,8 @@ interface TransferRowProps {
 export default function TransferRow({ transfer, onClick }: TransferRowProps) {
   const isIncoming = transfer.type === 'incoming';
   const displayAmount = transfer.transferType === 'SOL' 
-    ? lamportsToSol(transfer.amount) 
-    : transfer.amount.toLocaleString();
+    ? formatSolAmount(transfer.amount) 
+    : formatTokenAmount(transfer.amount);
   
   const handleCopy = async (e: React.MouseEvent, text: string, label: string) => {
     e.stopPropagation();
@@ -38,7 +38,7 @@ export default function TransferRow({ transfer, onClick }: TransferRowProps) {
       <td className="px-4 py-3">
         <div className="flex items-center gap-2">
           <code className="mono text-sm">
-            {truncateHash(transfer.signature, 6, 6)}
+            {shortenAddress(transfer.signature, 6)}
           </code>
           <button
             onClick={(e) => handleCopy(e, transfer.signature, 'Signature')}
@@ -75,7 +75,7 @@ export default function TransferRow({ transfer, onClick }: TransferRowProps) {
       <td className="px-4 py-3">
         <div className="flex items-center gap-2">
           <code className="mono text-sm">
-            {truncateHash(transfer.from)}
+            {shortenAddress(transfer.from)}
           </code>
           <button
             onClick={(e) => handleCopy(e, transfer.from, 'From address')}
@@ -90,7 +90,7 @@ export default function TransferRow({ transfer, onClick }: TransferRowProps) {
       <td className="px-4 py-3">
         <div className="flex items-center gap-2">
           <code className="mono text-sm">
-            {truncateHash(transfer.to)}
+            {shortenAddress(transfer.to)}
           </code>
           <button
             onClick={(e) => handleCopy(e, transfer.to, 'To address')}

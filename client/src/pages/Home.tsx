@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import TransferRow from "@/components/TransferRow";
 import TransferDetail from "@/components/TransferDetail";
 import type { TransferDisplay } from "@/types/transfer";
-import { fetchTransfers, parseTransfersFromTransaction } from "@/lib/utils";
+import { fetchAllTransfers, parseTransfersFromTransaction } from "@/lib/utils";
 
 const DEFAULT_WALLET = "GRBGN55vQpZKdVGTgwykstdj4PrguVk22QZdY3t4qCpx";
 const API_KEY = "7cfacd51-a48d-4732-968d-4d34a47a2660";
@@ -22,6 +22,7 @@ export default function Home() {
   const [inputValue, setInputValue] = useState(DEFAULT_WALLET);
   const [transfers, setTransfers] = useState<TransferDisplay[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadingProgress, setLoadingProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [selectedTransfer, setSelectedTransfer] = useState<TransferDisplay | null>(null);
   const [filterType, setFilterType] = useState<'all' | 'SOL' | 'TOKEN'>('all');
@@ -35,16 +36,36 @@ export default function Home() {
   const loadTransfers = async () => {
     setLoading(true);
     setError(null);
+    setLoadingProgress(0);
     
     try {
-      const transactions = await fetchTransfers(walletAddress, API_KEY);
+      // Fetch ALL transactions with pagination
+      const transactions = await fetchAllTransfers(
+        walletAddress,
+        (count: number) => setLoadingProgress(count)
+      );
+      
+      console.log(`Fetched ${transactions.length} transactions`);
+      
+      // Debug: Log first transaction to see structure
+      if (transactions.length > 0) {
+        console.log('Sample transaction:', JSON.stringify(transactions[0], null, 2));
+      }
       
       // Parse all transfers from transactions
       const allTransfers: TransferDisplay[] = [];
-      transactions.forEach(tx => {
+      transactions.forEach((tx, index) => {
         const txTransfers = parseTransfersFromTransaction(tx, walletAddress);
+        
+        // Debug: Log transactions with transfers
+        if (txTransfers.length > 0 && index < 5) {
+          console.log(`Transaction ${index} has ${txTransfers.length} transfers:`, txTransfers);
+        }
+        
         allTransfers.push(...txTransfers);
       });
+      
+      console.log(`Parsed ${allTransfers.length} total transfers from ${transactions.length} transactions`);
       
       // Sort by timestamp descending
       allTransfers.sort((a, b) => b.timestamp - a.timestamp);
@@ -53,6 +74,8 @@ export default function Home() {
       
       if (allTransfers.length === 0) {
         toast.info('No transfers found for this wallet');
+      } else {
+        toast.success(`Loaded ${allTransfers.length} transfers from ${transactions.length} transactions`);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to fetch transfers';
@@ -60,6 +83,7 @@ export default function Home() {
       toast.error(message);
     } finally {
       setLoading(false);
+      setLoadingProgress(0);
     }
   };
 
@@ -243,6 +267,11 @@ export default function Home() {
             <div className="text-center space-y-4">
               <Loader2 className="w-12 h-12 animate-spin mx-auto" />
               <p className="text-muted-foreground">Loading transfers...</p>
+              {loadingProgress > 0 && (
+                <p className="text-sm font-mono text-primary">
+                  {loadingProgress} transactions fetched
+                </p>
+              )}
             </div>
           </div>
         )}
@@ -299,9 +328,7 @@ export default function Home() {
                 </tbody>
               </table>
             </div>
-
-            {/* Results count */}
-            <div className="brutalist-border border-t-3 p-4 text-sm text-muted-foreground text-center">
+            <div className="brutalist-border border-t-3 px-4 py-3 text-sm text-muted-foreground">
               Showing {filteredTransfers.length} of {transfers.length} transfers
             </div>
           </div>
@@ -309,27 +336,34 @@ export default function Home() {
 
         {/* Empty State */}
         {!loading && !error && filteredTransfers.length === 0 && transfers.length > 0 && (
-          <div className="brutalist-border bg-background p-12 text-center">
-            <AlertCircle className="w-12 h-12 mx-auto mb-4 text-muted-foreground" />
-            <h3 className="font-bold text-xl mb-2">No Matching Transfers</h3>
-            <p className="text-muted-foreground">Try adjusting your filters</p>
+          <div className="brutalist-border bg-muted p-12 text-center">
+            <Filter className="w-12 h-12 mx-auto mb-4 text-muted-foreground" />
+            <h3 className="font-bold text-lg mb-2">No Matching Transfers</h3>
+            <p className="text-sm text-muted-foreground">
+              Try adjusting your filters to see more results
+            </p>
           </div>
         )}
 
+        {/* No Data State */}
         {!loading && !error && transfers.length === 0 && (
-          <div className="brutalist-border bg-background p-12 text-center">
+          <div className="brutalist-border bg-muted p-12 text-center">
             <AlertCircle className="w-12 h-12 mx-auto mb-4 text-muted-foreground" />
-            <h3 className="font-bold text-xl mb-2">No Transfers Found</h3>
-            <p className="text-muted-foreground">This wallet has no transfer history</p>
+            <h3 className="font-bold text-lg mb-2">No Transfers Found</h3>
+            <p className="text-sm text-muted-foreground">
+              This wallet has no transfer history
+            </p>
           </div>
         )}
       </main>
 
       {/* Transfer Detail Modal */}
-      <TransferDetail
-        transfer={selectedTransfer}
-        onClose={() => setSelectedTransfer(null)}
-      />
+      {selectedTransfer && (
+        <TransferDetail
+          transfer={selectedTransfer}
+          onClose={() => setSelectedTransfer(null)}
+        />
+      )}
     </div>
   );
 }
