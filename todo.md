@@ -54,4 +54,4 @@
 - [x] Add more spacing to wallet headers for better UX
 
 ## Quick Fixes 🔧
-- [x] Reduce logo size to proper dimensions (32px - w-8 h-8)
+- [x] Fix logo size with explicit width/height attributes (40x40px - working!)
