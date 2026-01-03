@@ -21,3 +21,7 @@
 - [ ] Real token symbols (GOR, GORBHOUSE, GLB) instead of mint addresses
 - [ ] Pagination for large transfer lists
 - [ ] Date range filtering
+
+
+## Bug Fixes 🐛
+- [x] Fix cache-busting after refresh - UI shows 55 instead of 77 after refresh completes

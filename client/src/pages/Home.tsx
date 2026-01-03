@@ -66,8 +66,8 @@ export default function Home() {
     setLoadingStatus({ signatures: 0, transfers: 0 });
     
     try {
-      // Load from cached JSON file
-      const response = await fetch('/transfers_cache.json');
+      // Load from cached JSON file with cache-busting
+      const response = await fetch(`/transfers_cache.json?t=${Date.now()}`);
       
       if (!response.ok) {
         throw new Error(`Failed to load cached data: ${response.status} ${response.statusText}`);
