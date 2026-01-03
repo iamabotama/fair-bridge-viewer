@@ -7,13 +7,14 @@
  */
 
 import { useState, useEffect } from "react";
-import { Search, Loader2, AlertCircle, Filter } from "lucide-react";
+import { Search, Loader2, AlertCircle, Filter, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import TransferRow from "@/components/TransferRow";
 import TransferDetail from "@/components/TransferDetail";
 import type { Transfer } from "@/types/transfer";
+import { trpc } from "@/lib/trpc";
 
 const DEFAULT_WALLET = "GRBGN55vQpZKdVGTgwykstdj4PrguVk22QZdY3t4qCpx";
 
@@ -28,10 +29,36 @@ export default function Home() {
   const [filterType, setFilterType] = useState<'all' | 'SOL' | 'TOKEN'>('all');
   const [filterDirection, setFilterDirection] = useState<'all' | 'IN' | 'OUT'>('all');
 
-  // Load transfers on mount and when wallet changes
+  // Auto-refresh on mount
   useEffect(() => {
-    loadTransfers();
+    refreshTransfers();
   }, [walletAddress]);
+
+  // Refresh mutation
+  const refreshMutation = trpc.transfers.refresh.useMutation({
+    onSuccess: (data) => {
+      if (data.success) {
+        toast.success(`Refreshed! Found ${data.count} transfers`);
+        loadTransfers();
+      } else {
+        toast.error(data.error || "Failed to refresh transfers");
+      }
+    },
+    onError: (error) => {
+      toast.error(`Refresh failed: ${error.message}`);
+    },
+  });
+
+  const refreshTransfers = async () => {
+    setLoading(true);
+    try {
+      await refreshMutation.mutateAsync({ walletAddress });
+    } catch (err) {
+      console.error("Refresh error:", err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const loadTransfers = async () => {
     setLoading(true);
@@ -122,23 +149,33 @@ export default function Home() {
               className="border-[2px] border-black font-mono text-sm mb-3"
               disabled={loading}
             />
-            <Button
-              onClick={handleSearch}
-              disabled={loading}
-              className="w-full bg-black text-white border-[2px] border-black hover:bg-gray-800 font-bold uppercase"
-            >
-              {loading ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Loading...
-                </>
-              ) : (
-                <>
-                  <Search className="mr-2 h-4 w-4" />
-                  Search
-                </>
-              )}
-            </Button>
+            <div className="flex gap-2">
+              <Button
+                onClick={handleSearch}
+                disabled={loading || refreshMutation.isPending}
+                className="flex-1 bg-black text-white border-[2px] border-black hover:bg-gray-800 font-bold uppercase"
+              >
+                {loading || refreshMutation.isPending ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    Loading...
+                  </>
+                ) : (
+                  <>
+                    <Search className="mr-2 h-4 w-4" />
+                    Search
+                  </>
+                )}
+              </Button>
+              <Button
+                onClick={refreshTransfers}
+                disabled={loading || refreshMutation.isPending}
+                className="bg-cyan-500 text-white border-[2px] border-black hover:bg-cyan-600 font-bold uppercase px-3"
+                title="Refresh transfers"
+              >
+                <RefreshCw className={`h-4 w-4 ${refreshMutation.isPending ? 'animate-spin' : ''}`} />
+              </Button>
+            </div>
           </div>
 
           {/* Loading Status */}
