@@ -1,125 +1,75 @@
 /**
  * TransferRow Component
- * Neo-brutalist design: Bold borders, monospace data, directional arrows
+ * Displays a single transfer in the table
+ * Neo-brutalist design with bold borders and high contrast
  */
 
-import { ArrowDownLeft, ArrowUpRight, Copy } from "lucide-react";
-import { toast } from "sonner";
-import type { TransferDisplay } from "@/types/transfer";
-import { cn, copyToClipboard, formatTimestamp, formatSolAmount, shortenAddress, formatTokenAmount } from "@/lib/utils";
+import { formatDistanceToNow } from "date-fns";
+import type { Transfer } from "@/types/transfer";
 
 interface TransferRowProps {
-  transfer: TransferDisplay;
+  transfer: Transfer;
   onClick: () => void;
 }
 
 export default function TransferRow({ transfer, onClick }: TransferRowProps) {
-  const isIncoming = transfer.type === 'incoming';
-  const displayAmount = transfer.transferType === 'SOL' 
-    ? formatSolAmount(transfer.amount) 
-    : formatTokenAmount(transfer.amount);
-  
-  const handleCopy = async (e: React.MouseEvent, text: string, label: string) => {
-    e.stopPropagation();
-    const success = await copyToClipboard(text);
-    if (success) {
-      toast.success(`${label} copied to clipboard`);
-    } else {
-      toast.error('Failed to copy');
-    }
+  const isIncoming = transfer.direction === 'IN';
+  const directionColor = isIncoming ? 'text-cyan-600' : 'text-pink-600';
+  const directionBg = isIncoming ? 'bg-cyan-50' : 'bg-pink-50';
+
+  const formatAddress = (address: string) => {
+    if (!address) return 'N/A';
+    return `${address.slice(0, 4)}...${address.slice(-4)}`;
   };
-  
+
+  const formatAmount = (amount: number) => {
+    if (amount === 0) return '0';
+    if (amount < 0.000001) return amount.toExponential(2);
+    if (amount < 1) return amount.toFixed(6);
+    if (amount < 1000) return amount.toFixed(2);
+    return amount.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  };
+
+  const timeAgo = formatDistanceToNow(new Date(transfer.timestamp), {
+    addSuffix: true,
+  });
+
   return (
-    <tr 
+    <div
       onClick={onClick}
-      className="brutalist-border border-b-3 hover:bg-muted/50 cursor-pointer transition-all duration-100 stamp-hover group"
+      className={`grid grid-cols-12 gap-4 p-4 cursor-pointer hover:bg-gray-50 transition-colors ${directionBg} border-l-[4px] ${isIncoming ? 'border-cyan-500' : 'border-pink-500'}`}
     >
-      {/* Signature */}
-      <td className="px-4 py-3">
-        <div className="flex items-center gap-2">
-          <code className="mono text-sm">
-            {shortenAddress(transfer.signature, 6)}
-          </code>
-          <button
-            onClick={(e) => handleCopy(e, transfer.signature, 'Signature')}
-            className="opacity-0 group-hover:opacity-100 transition-opacity"
-          >
-            <Copy className="w-3 h-3" />
-          </button>
-        </div>
-      </td>
-      
       {/* Time */}
-      <td className="px-4 py-3 text-sm text-muted-foreground">
-        {formatTimestamp(transfer.timestamp)}
-      </td>
-      
-      {/* Action/Type */}
-      <td className="px-4 py-3">
-        <div className="flex items-center gap-2">
-          {isIncoming ? (
-            <ArrowUpRight className="w-5 h-5" style={{ color: 'oklch(0.75 0.15 195)' }} />
-          ) : (
-            <ArrowDownLeft className="w-5 h-5" style={{ color: 'oklch(0.65 0.25 350)' }} />
-          )}
-          <span className={cn(
-            "font-semibold text-sm uppercase tracking-wide",
-            isIncoming ? "text-primary" : "text-accent"
-          )}>
-            {isIncoming ? 'IN' : 'OUT'}
-          </span>
-        </div>
-      </td>
-      
+      <div className="col-span-2 font-mono text-xs">
+        {timeAgo}
+      </div>
+
+      {/* Type */}
+      <div className="col-span-1">
+        <span className={`inline-block px-2 py-1 text-[10px] font-bold uppercase border-[2px] border-black ${transfer.type === 'SOL' ? 'bg-purple-200' : 'bg-green-200'}`}>
+          {transfer.type}
+        </span>
+      </div>
+
       {/* From */}
-      <td className="px-4 py-3">
-        <div className="flex items-center gap-2">
-          <code className="mono text-sm">
-            {shortenAddress(transfer.from)}
-          </code>
-          <button
-            onClick={(e) => handleCopy(e, transfer.from, 'From address')}
-            className="opacity-0 group-hover:opacity-100 transition-opacity"
-          >
-            <Copy className="w-3 h-3" />
-          </button>
-        </div>
-      </td>
-      
+      <div className="col-span-3 font-mono text-xs truncate" title={transfer.from}>
+        {formatAddress(transfer.from)}
+      </div>
+
       {/* To */}
-      <td className="px-4 py-3">
-        <div className="flex items-center gap-2">
-          <code className="mono text-sm">
-            {shortenAddress(transfer.to)}
-          </code>
-          <button
-            onClick={(e) => handleCopy(e, transfer.to, 'To address')}
-            className="opacity-0 group-hover:opacity-100 transition-opacity"
-          >
-            <Copy className="w-3 h-3" />
-          </button>
-        </div>
-      </td>
-      
+      <div className="col-span-3 font-mono text-xs truncate" title={transfer.to}>
+        {formatAddress(transfer.to)}
+      </div>
+
       {/* Amount */}
-      <td className="px-4 py-3">
-        <div className="text-right">
-          <div className={cn(
-            "font-bold mono text-base",
-            isIncoming ? "text-primary" : "text-accent"
-          )}>
-            {isIncoming ? '+' : '-'} {displayAmount}
-          </div>
-          <div className="text-xs text-muted-foreground mono">
-            {transfer.transferType}
-          </div>
-        </div>
-      </td>
-      
-      {/* Source */}
-      <td className="px-4 py-3 text-sm text-muted-foreground">
-        {transfer.source.replace(/_/g, ' ')}
-      </td>
-    </tr>
+      <div className={`col-span-2 font-mono text-sm font-bold ${directionColor}`}>
+        {isIncoming ? '+' : '-'}{formatAmount(transfer.amount)}
+      </div>
+
+      {/* Token */}
+      <div className="col-span-1 font-mono text-xs font-bold truncate" title={transfer.token}>
+        {transfer.token}
+      </div>
+    </div>
   );
 }

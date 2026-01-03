@@ -2,6 +2,8 @@
  * Home Page - Solana Transfer Viewer
  * Neo-brutalist design: Asymmetric layout with left sidebar (30%) and main content (70%)
  * Bold borders, high contrast, monospace typography for blockchain data
+ * 
+ * Uses raw Solana RPC to get complete token transfer data (Helius Enhanced API is incomplete)
  */
 
 import { useState, useEffect } from "react";
@@ -11,22 +13,20 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import TransferRow from "@/components/TransferRow";
 import TransferDetail from "@/components/TransferDetail";
-import type { TransferDisplay } from "@/types/transfer";
-import { fetchAllTransfers, parseTransfersFromTransaction } from "@/lib/utils";
+import type { Transfer } from "@/types/transfer";
 
 const DEFAULT_WALLET = "GRBGN55vQpZKdVGTgwykstdj4PrguVk22QZdY3t4qCpx";
-const API_KEY = "7cfacd51-a48d-4732-968d-4d34a47a2660";
 
 export default function Home() {
   const [walletAddress, setWalletAddress] = useState(DEFAULT_WALLET);
   const [inputValue, setInputValue] = useState(DEFAULT_WALLET);
-  const [transfers, setTransfers] = useState<TransferDisplay[]>([]);
+  const [transfers, setTransfers] = useState<Transfer[]>([]);
   const [loading, setLoading] = useState(false);
-  const [loadingProgress, setLoadingProgress] = useState(0);
+  const [loadingStatus, setLoadingStatus] = useState({ signatures: 0, transfers: 0 });
   const [error, setError] = useState<string | null>(null);
-  const [selectedTransfer, setSelectedTransfer] = useState<TransferDisplay | null>(null);
+  const [selectedTransfer, setSelectedTransfer] = useState<Transfer | null>(null);
   const [filterType, setFilterType] = useState<'all' | 'SOL' | 'TOKEN'>('all');
-  const [filterDirection, setFilterDirection] = useState<'all' | 'incoming' | 'outgoing'>('all');
+  const [filterDirection, setFilterDirection] = useState<'all' | 'IN' | 'OUT'>('all');
 
   // Load transfers on mount and when wallet changes
   useEffect(() => {
@@ -36,326 +36,302 @@ export default function Home() {
   const loadTransfers = async () => {
     setLoading(true);
     setError(null);
-    setLoadingProgress(0);
+    setLoadingStatus({ signatures: 0, transfers: 0 });
     
     try {
-      // Fetch ALL transactions with pagination
-      const transactions = await fetchAllTransfers(
-        walletAddress,
-        (count: number) => setLoadingProgress(count)
-      );
+      // Load from cached JSON file
+      const response = await fetch('/transfers_cache.json');
       
-      console.log(`Fetched ${transactions.length} transactions`);
-      
-      // Debug: Log first transaction to see structure
-      if (transactions.length > 0) {
-        console.log('Sample transaction:', JSON.stringify(transactions[0], null, 2));
+      if (!response.ok) {
+        throw new Error(`Failed to load cached data: ${response.status} ${response.statusText}`);
       }
       
-      // Parse all transfers from transactions
-      const allTransfers: TransferDisplay[] = [];
-      transactions.forEach((tx, index) => {
-        const txTransfers = parseTransfersFromTransaction(tx, walletAddress);
-        
-        // Debug: Log transactions with transfers
-        if (txTransfers.length > 0 && index < 5) {
-          console.log(`Transaction ${index} has ${txTransfers.length} transfers:`, txTransfers);
-        }
-        
-        allTransfers.push(...txTransfers);
-      });
+      const data = await response.json();
       
-      console.log(`Parsed ${allTransfers.length} total transfers from ${transactions.length} transactions`);
+      // Check if the cache is for the requested wallet
+      if (data.walletAddress !== walletAddress) {
+        throw new Error(`Cache is for wallet ${data.walletAddress}, but requested ${walletAddress}. Please update the cache.`);
+      }
       
-      // Sort by timestamp descending
-      allTransfers.sort((a, b) => b.timestamp - a.timestamp);
+      const allTransfers = data.transfers || [];
+      
+      console.log(`Loaded ${allTransfers.length} transfers from cache`);
+      console.log(`Cache last updated: ${new Date(data.fetchTime).toLocaleString()}`);
       
       setTransfers(allTransfers);
-      
-      if (allTransfers.length === 0) {
-        toast.info('No transfers found for this wallet');
-      } else {
-        toast.success(`Loaded ${allTransfers.length} transfers from ${transactions.length} transactions`);
-      }
+      toast.success(`Loaded ${allTransfers.length} transfers from cache`);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fetch transfers';
-      setError(message);
-      toast.error(message);
+      const errorMessage = err instanceof Error ? err.message : "Failed to load transfers";
+      setError(errorMessage);
+      toast.error(errorMessage);
+      console.error("Error loading transfers:", err);
     } finally {
       setLoading(false);
-      setLoadingProgress(0);
     }
   };
 
   const handleSearch = () => {
     if (!inputValue.trim()) {
-      toast.error('Please enter a wallet address');
+      toast.error("Please enter a wallet address");
       return;
     }
     setWalletAddress(inputValue.trim());
   };
 
-  const handleKeyPress = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      handleSearch();
-    }
-  };
-
-  // Apply filters
+  // Filter transfers
   const filteredTransfers = transfers.filter(transfer => {
-    if (filterType !== 'all' && transfer.transferType !== filterType) return false;
-    if (filterDirection !== 'all' && transfer.type !== filterDirection) return false;
+    if (filterType !== 'all' && transfer.type !== filterType) return false;
+    if (filterDirection !== 'all' && transfer.direction !== filterDirection) return false;
     return true;
   });
 
+  // Calculate stats
   const stats = {
     total: transfers.length,
-    incoming: transfers.filter(t => t.type === 'incoming').length,
-    outgoing: transfers.filter(t => t.type === 'outgoing').length,
-    sol: transfers.filter(t => t.transferType === 'SOL').length,
-    token: transfers.filter(t => t.transferType === 'TOKEN').length,
+    incoming: transfers.filter(t => t.direction === 'IN').length,
+    outgoing: transfers.filter(t => t.direction === 'OUT').length,
+    sol: transfers.filter(t => t.type === 'SOL').length,
+    token: transfers.filter(t => t.type === 'TOKEN').length,
   };
 
   return (
-    <div className="min-h-screen flex">
-      {/* Left Sidebar - 30% */}
-      <aside className="w-[30%] brutalist-border border-r-3 p-6 bg-sidebar">
-        <div className="sticky top-6 space-y-6">
+    <div className="min-h-screen bg-[#f5f5f0] font-sans">
+      {/* Main Container */}
+      <div className="flex min-h-screen">
+        {/* LEFT SIDEBAR - 30% */}
+        <aside className="w-[30%] bg-white border-r-[3px] border-black p-8 flex flex-col gap-6">
           {/* Header */}
           <div>
-            <h1 className="text-4xl font-bold mb-2">SOLANA</h1>
-            <h2 className="text-2xl font-bold text-muted-foreground">TRANSFER VIEWER</h2>
+            <h1 className="font-black text-3xl mb-2 uppercase tracking-tight">
+              Solana<br />Transfer<br />Viewer
+            </h1>
+            <p className="text-sm text-gray-600 font-mono">
+              Complete transfer data via raw RPC
+            </p>
           </div>
 
           {/* Wallet Input */}
-          <div className="space-y-3">
-            <label className="text-sm font-semibold uppercase tracking-wide">
+          <div className="border-[3px] border-black p-4 bg-yellow-100">
+            <label className="block font-bold text-sm mb-2 uppercase">
               Wallet Address
             </label>
-            <div className="flex gap-2">
-              <Input
-                value={inputValue}
-                onChange={(e) => setInputValue(e.target.value)}
-                onKeyPress={handleKeyPress}
-                placeholder="Enter Solana address..."
-                className="brutalist-border flex-1 mono text-sm"
-              />
-              <Button
-                onClick={handleSearch}
-                disabled={loading}
-                className="brutalist-border"
-              >
-                <Search className="w-4 h-4" />
-              </Button>
-            </div>
+            <Input
+              value={inputValue}
+              onChange={(e) => setInputValue(e.target.value)}
+              placeholder="Enter Solana wallet address"
+              className="border-[2px] border-black font-mono text-sm mb-3"
+              disabled={loading}
+            />
+            <Button
+              onClick={handleSearch}
+              disabled={loading}
+              className="w-full bg-black text-white border-[2px] border-black hover:bg-gray-800 font-bold uppercase"
+            >
+              {loading ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Loading...
+                </>
+              ) : (
+                <>
+                  <Search className="mr-2 h-4 w-4" />
+                  Search
+                </>
+              )}
+            </Button>
           </div>
+
+          {/* Loading Status */}
+          {loading && (
+            <div className="border-[3px] border-black p-4 bg-cyan-100">
+              <p className="font-bold text-sm mb-2 uppercase">Loading...</p>
+              <p className="font-mono text-xs">
+                Signatures: {loadingStatus.signatures}
+              </p>
+              <p className="font-mono text-xs">
+                Transfers: {loadingStatus.transfers}
+              </p>
+              <p className="text-xs text-gray-600 mt-2">
+                This may take 20-30 seconds...
+              </p>
+            </div>
+          )}
 
           {/* Stats */}
-          <div className="brutalist-border p-4 bg-background space-y-3">
-            <h3 className="font-bold uppercase tracking-wide flex items-center gap-2">
-              <Filter className="w-4 h-4" />
-              Statistics
-            </h3>
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Total Transfers:</span>
-                <span className="font-bold mono">{stats.total}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-primary">↑ Incoming:</span>
-                <span className="font-bold mono text-primary">{stats.incoming}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-accent">↓ Outgoing:</span>
-                <span className="font-bold mono text-accent">{stats.outgoing}</span>
-              </div>
-              <div className="brutalist-border border-t-3 pt-2 mt-2">
+          {!loading && transfers.length > 0 && (
+            <div className="border-[3px] border-black p-4 bg-white">
+              <h2 className="font-bold text-sm mb-3 uppercase">Statistics</h2>
+              <div className="space-y-2 font-mono text-sm">
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">SOL:</span>
-                  <span className="font-bold mono">{stats.sol}</span>
+                  <span>Total:</span>
+                  <span className="font-bold">{stats.total}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Tokens:</span>
-                  <span className="font-bold mono">{stats.token}</span>
+                <div className="flex justify-between text-cyan-600">
+                  <span>Incoming:</span>
+                  <span className="font-bold">+{stats.incoming}</span>
+                </div>
+                <div className="flex justify-between text-pink-600">
+                  <span>Outgoing:</span>
+                  <span className="font-bold">-{stats.outgoing}</span>
+                </div>
+                <div className="border-t-[2px] border-black pt-2 mt-2">
+                  <div className="flex justify-between">
+                    <span>SOL:</span>
+                    <span className="font-bold">{stats.sol}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Tokens:</span>
+                    <span className="font-bold">{stats.token}</span>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
+          )}
 
           {/* Filters */}
-          <div className="brutalist-border p-4 bg-background space-y-3">
-            <h3 className="font-bold uppercase tracking-wide">Filters</h3>
-            
-            <div className="space-y-2">
-              <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Type
-              </label>
-              <div className="flex gap-2">
-                <Button
-                  variant={filterType === 'all' ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => setFilterType('all')}
-                  className="brutalist-border flex-1"
-                >
-                  All
-                </Button>
-                <Button
-                  variant={filterType === 'SOL' ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => setFilterType('SOL')}
-                  className="brutalist-border flex-1"
-                >
-                  SOL
-                </Button>
-                <Button
-                  variant={filterType === 'TOKEN' ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => setFilterType('TOKEN')}
-                  className="brutalist-border flex-1"
-                >
-                  TOKEN
-                </Button>
+          {!loading && transfers.length > 0 && (
+            <div className="border-[3px] border-black p-4 bg-white">
+              <h2 className="font-bold text-sm mb-3 uppercase flex items-center gap-2">
+                <Filter className="h-4 w-4" />
+                Filters
+              </h2>
+              
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold mb-1 uppercase">Type</label>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant={filterType === 'all' ? 'default' : 'outline'}
+                      onClick={() => setFilterType('all')}
+                      className="flex-1 border-[2px] border-black font-bold text-xs"
+                    >
+                      All
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={filterType === 'SOL' ? 'default' : 'outline'}
+                      onClick={() => setFilterType('SOL')}
+                      className="flex-1 border-[2px] border-black font-bold text-xs"
+                    >
+                      SOL
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={filterType === 'TOKEN' ? 'default' : 'outline'}
+                      onClick={() => setFilterType('TOKEN')}
+                      className="flex-1 border-[2px] border-black font-bold text-xs"
+                    >
+                      Token
+                    </Button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1 uppercase">Direction</label>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant={filterDirection === 'all' ? 'default' : 'outline'}
+                      onClick={() => setFilterDirection('all')}
+                      className="flex-1 border-[2px] border-black font-bold text-xs"
+                    >
+                      All
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={filterDirection === 'IN' ? 'default' : 'outline'}
+                      onClick={() => setFilterDirection('IN')}
+                      className="flex-1 border-[2px] border-black font-bold text-xs bg-cyan-500 hover:bg-cyan-600"
+                    >
+                      In
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={filterDirection === 'OUT' ? 'default' : 'outline'}
+                      onClick={() => setFilterDirection('OUT')}
+                      className="flex-1 border-[2px] border-black font-bold text-xs bg-pink-500 hover:bg-pink-600"
+                    >
+                      Out
+                    </Button>
+                  </div>
+                </div>
               </div>
             </div>
+          )}
+        </aside>
 
-            <div className="space-y-2">
-              <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Direction
-              </label>
-              <div className="flex gap-2">
-                <Button
-                  variant={filterDirection === 'all' ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => setFilterDirection('all')}
-                  className="brutalist-border flex-1"
-                >
-                  All
-                </Button>
-                <Button
-                  variant={filterDirection === 'incoming' ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => setFilterDirection('incoming')}
-                  className="brutalist-border flex-1"
-                >
-                  In
-                </Button>
-                <Button
-                  variant={filterDirection === 'outgoing' ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => setFilterDirection('outgoing')}
-                  className="brutalist-border flex-1"
-                >
-                  Out
-                </Button>
+        {/* MAIN CONTENT - 70% */}
+        <main className="flex-1 p-8">
+          {/* Error State */}
+          {error && (
+            <div className="border-[3px] border-black p-6 bg-red-100 mb-6">
+              <div className="flex items-center gap-3">
+                <AlertCircle className="h-6 w-6 text-red-600" />
+                <div>
+                  <h3 className="font-bold uppercase">Error</h3>
+                  <p className="text-sm font-mono">{error}</p>
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
-          {/* Info */}
-          <div className="text-xs text-muted-foreground space-y-1">
-            <p>Powered by Helius API</p>
-            <p className="mono">v1.0.0</p>
-          </div>
-        </div>
-      </aside>
-
-      {/* Main Content - 70% */}
-      <main className="flex-1 p-6">
-        {/* Loading State */}
-        {loading && (
-          <div className="flex items-center justify-center h-64">
-            <div className="text-center space-y-4">
-              <Loader2 className="w-12 h-12 animate-spin mx-auto" />
-              <p className="text-muted-foreground">Loading transfers...</p>
-              {loadingProgress > 0 && (
-                <p className="text-sm font-mono text-primary">
-                  {loadingProgress} transactions fetched
-                </p>
-              )}
+          {/* Loading State */}
+          {loading && (
+            <div className="border-[3px] border-black p-12 bg-white text-center">
+              <Loader2 className="h-12 w-12 animate-spin mx-auto mb-4" />
+              <p className="font-bold uppercase">Fetching Transfers...</p>
+              <p className="font-mono text-sm text-gray-600 mt-2">
+                Processing {loadingStatus.signatures} signatures
+              </p>
+              <p className="font-mono text-sm text-gray-600">
+                Found {loadingStatus.transfers} transfers so far
+              </p>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Error State */}
-        {error && !loading && (
-          <div className="brutalist-border bg-destructive/10 p-6 flex items-start gap-4">
-            <AlertCircle className="w-6 h-6 text-destructive flex-shrink-0" />
-            <div>
-              <h3 className="font-bold text-destructive mb-1">Error Loading Transfers</h3>
-              <p className="text-sm text-muted-foreground">{error}</p>
+          {/* Empty State */}
+          {!loading && !error && transfers.length === 0 && (
+            <div className="border-[3px] border-black p-12 bg-white text-center">
+              <p className="font-bold uppercase text-gray-600">No transfers found</p>
+              <p className="text-sm text-gray-500 mt-2">
+                Enter a wallet address and click Search
+              </p>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Transfers Table */}
-        {!loading && !error && filteredTransfers.length > 0 && (
-          <div className="brutalist-border bg-background">
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead>
-                  <tr className="brutalist-border border-b-3 bg-muted">
-                    <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide">
-                      Signature
-                    </th>
-                    <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide">
-                      Time
-                    </th>
-                    <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide">
-                      Action
-                    </th>
-                    <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide">
-                      From
-                    </th>
-                    <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide">
-                      To
-                    </th>
-                    <th className="px-4 py-3 text-right text-xs font-bold uppercase tracking-wide">
-                      Amount
-                    </th>
-                    <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide">
-                      Source
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredTransfers.map((transfer, index) => (
-                    <TransferRow
-                      key={`${transfer.signature}-${index}`}
-                      transfer={transfer}
-                      onClick={() => setSelectedTransfer(transfer)}
-                    />
-                  ))}
-                </tbody>
-              </table>
+          {/* Transfers Table */}
+          {!loading && filteredTransfers.length > 0 && (
+            <div className="border-[3px] border-black bg-white">
+              {/* Table Header */}
+              <div className="grid grid-cols-12 gap-4 p-4 border-b-[3px] border-black bg-gray-100 font-bold text-xs uppercase">
+                <div className="col-span-2">Time</div>
+                <div className="col-span-1">Type</div>
+                <div className="col-span-3">From</div>
+                <div className="col-span-3">To</div>
+                <div className="col-span-2">Amount</div>
+                <div className="col-span-1">Token</div>
+              </div>
+
+              {/* Table Rows */}
+              <div className="divide-y-[2px] divide-black">
+                {filteredTransfers.map((transfer) => (
+                  <TransferRow
+                    key={transfer.signature}
+                    transfer={transfer}
+                    onClick={() => setSelectedTransfer(transfer)}
+                  />
+                ))}
+              </div>
+
+              {/* Footer */}
+              <div className="p-4 border-t-[3px] border-black bg-gray-50 text-center font-mono text-sm">
+                Showing {filteredTransfers.length} of {transfers.length} transfers
+              </div>
             </div>
-            <div className="brutalist-border border-t-3 px-4 py-3 text-sm text-muted-foreground">
-              Showing {filteredTransfers.length} of {transfers.length} transfers
-            </div>
-          </div>
-        )}
-
-        {/* Empty State */}
-        {!loading && !error && filteredTransfers.length === 0 && transfers.length > 0 && (
-          <div className="brutalist-border bg-muted p-12 text-center">
-            <Filter className="w-12 h-12 mx-auto mb-4 text-muted-foreground" />
-            <h3 className="font-bold text-lg mb-2">No Matching Transfers</h3>
-            <p className="text-sm text-muted-foreground">
-              Try adjusting your filters to see more results
-            </p>
-          </div>
-        )}
-
-        {/* No Data State */}
-        {!loading && !error && transfers.length === 0 && (
-          <div className="brutalist-border bg-muted p-12 text-center">
-            <AlertCircle className="w-12 h-12 mx-auto mb-4 text-muted-foreground" />
-            <h3 className="font-bold text-lg mb-2">No Transfers Found</h3>
-            <p className="text-sm text-muted-foreground">
-              This wallet has no transfer history
-            </p>
-          </div>
-        )}
-      </main>
+          )}
+        </main>
+      </div>
 
       {/* Transfer Detail Modal */}
       {selectedTransfer && (

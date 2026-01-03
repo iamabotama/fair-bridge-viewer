@@ -61,3 +61,17 @@ export interface TransferDisplay {
   source: string;
   slot: number;
 }
+
+// Simplified transfer type for raw RPC parsing
+export interface Transfer {
+  signature: string;
+  timestamp: number;
+  type: 'SOL' | 'TOKEN';
+  from: string;
+  to: string;
+  amount: number;
+  token: string;
+  mint?: string;
+  direction: 'IN' | 'OUT';
+  usdValue?: number;
+}

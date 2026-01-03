@@ -6,113 +6,180 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-// Helius API configuration
-const HELIUS_API_KEY = "7cfacd51-a48d-4732-968d-4d34a47a2660";
-const HELIUS_API_URL = `https://api-mainnet.helius-rpc.com`;
-
-// Fetch transactions for a wallet address with pagination support
-export async function fetchTransfers(
-  address: string,
-  beforeSignature?: string
-): Promise<EnhancedTransaction[]> {
-  const url = beforeSignature
-    ? `${HELIUS_API_URL}/v0/addresses/${address}/transactions?api-key=${HELIUS_API_KEY}&before=${beforeSignature}`
-    : `${HELIUS_API_URL}/v0/addresses/${address}/transactions?api-key=${HELIUS_API_KEY}`;
-
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`Failed to fetch transactions: ${response.statusText}`);
+// Copy to clipboard
+export async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (err) {
+    return false;
   }
-
-  return response.json();
 }
 
-// Fetch ALL transactions by paginating through results
-export async function fetchAllTransfers(
-  address: string,
-  onProgress?: (count: number) => void
-): Promise<EnhancedTransaction[]> {
-  const allTransactions: EnhancedTransaction[] = [];
-  let beforeSignature: string | undefined = undefined;
-  let hasMore = true;
-
-  while (hasMore) {
-    const batch = await fetchTransfers(address, beforeSignature);
-    
-    if (batch.length === 0) {
-      hasMore = false;
-      break;
-    }
-
-    allTransactions.push(...batch);
-    onProgress?.(allTransactions.length);
-
-    // Use the last signature for pagination
-    beforeSignature = batch[batch.length - 1].signature;
-
-    // If we got less than expected, we've reached the end
-    if (batch.length < 100) {
-      hasMore = false;
-    }
-  }
-
-  return allTransactions;
+// Format SOL amount
+export function formatSolAmount(amount: number): string {
+  return formatNumber(amount);
 }
 
-// Format timestamp to human-readable string
+// Format token amount
+export function formatTokenAmount(amount: number): string {
+  return formatNumber(amount);
+}
+
+// Format timestamp (alias for formatRelativeTime)
 export function formatTimestamp(timestamp: number): string {
-  const date = new Date(timestamp * 1000);
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffMins = Math.floor(diffMs / 60000);
-  const diffHours = Math.floor(diffMs / 3600000);
-  const diffDays = Math.floor(diffMs / 86400000);
-
-  if (diffMins < 60) {
-    return `${diffMins}m ago`;
-  } else if (diffHours < 24) {
-    return `${diffHours}h ago`;
-  } else if (diffDays < 7) {
-    return `${diffDays}d ago`;
-  } else {
-    return date.toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric'
-    });
-  }
+  return formatRelativeTime(timestamp);
 }
 
-// Format full timestamp for details
+// Format large numbers with commas
+export function formatNumber(num: number): string {
+  if (num >= 1000000) {
+    return (num / 1000000).toFixed(2) + 'M';
+  } else if (num >= 1000) {
+    return (num / 1000).toFixed(2) + 'K';
+  }
+  return num.toLocaleString('en-US', { maximumFractionDigits: 9 });
+}
+
+// Format timestamp to relative time
+export function formatRelativeTime(timestamp: number): string {
+  const now = Date.now() / 1000;
+  const diff = now - timestamp;
+  
+  if (diff < 60) return 'Just now';
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
+  
+  const date = new Date(timestamp * 1000);
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+// Format full timestamp
 export function formatFullTimestamp(timestamp: number): string {
-  return new Date(timestamp * 1000).toLocaleString('en-US', {
-    year: 'numeric',
-    month: 'long',
+  const date = new Date(timestamp * 1000);
+  return date.toLocaleString('en-US', {
+    month: 'short',
     day: 'numeric',
+    year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit'
   });
 }
 
-// Convert enhanced transactions to transfer display format
-// This function checks ALL possible sources of transfer data:
-// 1. Explicit nativeTransfers array
-// 2. Explicit tokenTransfers array  
-// 3. accountData nativeBalanceChange
-// 4. accountData tokenBalanceChanges
+// Get Solscan URLs
+export function getSolscanUrl(signature: string): string {
+  return `https://solscan.io/tx/${signature}`;
+}
+
+export function getSolscanAddressUrl(address: string): string {
+  return `https://solscan.io/account/${address}`;
+}
+
+// Shorten address for display
+export function shortenAddress(address: string, chars = 4): string {
+  if (!address) return '';
+  return `${address.slice(0, chars)}...${address.slice(-chars)}`;
+}
+
+// Fetch transactions with pagination
+export async function fetchTransactions(
+  walletAddress: string,
+  apiKey: string,
+  beforeSignature?: string
+): Promise<EnhancedTransaction[]> {
+  const url = `https://api-mainnet.helius-rpc.com/v0/addresses/${walletAddress}/transactions?api-key=${apiKey}`;
+  const params = new URLSearchParams();
+  
+  if (beforeSignature) {
+    params.append('before', beforeSignature);
+  }
+  
+  const response = await fetch(`${url}&${params.toString()}`);
+  if (!response.ok) {
+    throw new Error(`API request failed: ${response.statusText}`);
+  }
+  
+  return response.json();
+}
+
+// Fetch ALL transactions with pagination
+export async function fetchAllTransfers(
+  walletAddress: string,
+  apiKey: string,
+  onProgress?: (count: number) => void
+): Promise<TransferDisplay[]> {
+  const allTransactions = await fetchAllTransactions(walletAddress, apiKey, onProgress);
+  
+  // Filter to only TRANSFER type transactions and parse them
+  const allTransfers: TransferDisplay[] = [];
+  
+  for (const tx of allTransactions) {
+    const transfers = parseTransfersFromTransaction(tx, walletAddress);
+    allTransfers.push(...transfers);
+  }
+  
+  return allTransfers;
+}
+
+export async function fetchAllTransactions(
+  walletAddress: string,
+  apiKey: string,
+  onProgress?: (count: number) => void
+): Promise<EnhancedTransaction[]> {
+  const allTransactions: EnhancedTransaction[] = [];
+  let beforeSignature: string | undefined = undefined;
+  let hasMore = true;
+  
+  while (hasMore) {
+    const batch = await fetchTransactions(walletAddress, apiKey, beforeSignature);
+    
+    if (batch.length === 0) {
+      hasMore = false;
+      break;
+    }
+    
+    allTransactions.push(...batch);
+    
+    // Report progress
+    if (onProgress) {
+      onProgress(allTransactions.length);
+    }
+    
+    // Get the last signature for pagination
+    beforeSignature = batch[batch.length - 1].signature;
+    
+    // If we got less than a full page, we're done
+    if (batch.length < 100) {
+      hasMore = false;
+    }
+  }
+  
+  return allTransactions;
+}
+
+/**
+ * NEW APPROACH: Filter transactions by type="TRANSFER" instead of parsing individual fields
+ * This matches how Solscan determines what qualifies as a "transfer"
+ */
 export function parseTransfersFromTransaction(
   tx: EnhancedTransaction,
   walletAddress: string
 ): TransferDisplay[] {
   const transfers: TransferDisplay[] = [];
-  const transferKeys = new Set<string>(); // To avoid duplicates
+  
+  // Only process transactions with type="TRANSFER"
+  if (tx.type !== 'TRANSFER') {
+    return transfers;
+  }
+  
+  const transferKeys = new Set<string>();
   
   // Helper function to create a consistent deduplication key
   const createTransferKey = (type: 'SOL' | 'TOKEN', from: string, to: string, amount: number, token?: string) => {
-    // Sort from/to to ensure same transfer from different sources gets same key
     const [addr1, addr2] = [from, to].sort();
-    const amountStr = amount.toFixed(9); // Use fixed precision for amount comparison
+    const amountStr = amount.toFixed(9);
     return token 
       ? `${type}-${token}-${addr1}-${addr2}-${amountStr}`
       : `${type}-${addr1}-${addr2}-${amountStr}`;
@@ -171,19 +238,18 @@ export function parseTransfersFromTransaction(
     });
   }
   
-  // 3 & 4. Also check accountData for balance changes (important for v0 transactions)
-  if (tx.accountData && tx.accountData.length > 0) {
+  // 3. If no explicit transfers found, check accountData as fallback
+  if (transfers.length === 0 && tx.accountData && tx.accountData.length > 0) {
     const walletAccountData = tx.accountData.find(acc => acc.account === walletAddress);
     
     if (walletAccountData) {
-      // 3. Check for native SOL balance changes
+      // Check for native SOL balance changes
       if (walletAccountData.nativeBalanceChange !== 0) {
         const isIncoming = walletAccountData.nativeBalanceChange > 0;
         
         // Try to find the counterparty from accountData
         let counterparty = tx.feePayer;
         if (tx.accountData.length > 1) {
-          // Find another account with opposite balance change
           const otherAccount = tx.accountData.find(acc => 
             acc.account !== walletAddress && 
             acc.nativeBalanceChange !== 0 &&
@@ -215,7 +281,7 @@ export function parseTransfersFromTransaction(
         }
       }
       
-      // 4. Check for token balance changes
+      // Check for token balance changes
       if (walletAccountData.tokenBalanceChanges && walletAccountData.tokenBalanceChanges.length > 0) {
         walletAccountData.tokenBalanceChanges.forEach(tokenChange => {
           const rawAmount = parseFloat(tokenChange.rawTokenAmount.tokenAmount);
@@ -248,51 +314,4 @@ export function parseTransfersFromTransaction(
   }
   
   return transfers;
-}
-
-// Format SOL amount (lamports to SOL)
-export function formatSolAmount(lamports: number): string {
-  const sol = lamports / 1e9;
-  if (sol < 0.0001 && sol > 0) {
-    return sol.toExponential(2);
-  }
-  return sol.toFixed(4);
-}
-
-// Format token amount with proper decimals
-export function formatTokenAmount(amount: number): string {
-  if (amount >= 1000000) {
-    return (amount / 1000000).toFixed(2) + 'M';
-  } else if (amount >= 1000) {
-    return (amount / 1000).toFixed(2) + 'K';
-  } else if (amount < 0.01 && amount > 0) {
-    return amount.toExponential(2);
-  }
-  return amount.toLocaleString('en-US', { maximumFractionDigits: 4 });
-}
-
-// Shorten address for display
-export function shortenAddress(address: string, chars = 4): string {
-  return `${address.slice(0, chars)}...${address.slice(-chars)}`;
-}
-
-// Copy to clipboard
-export async function copyToClipboard(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch (err) {
-    console.error('Failed to copy:', err);
-    return false;
-  }
-}
-
-// Get Solscan URL for transaction
-export function getSolscanUrl(signature: string): string {
-  return `https://solscan.io/tx/${signature}`;
-}
-
-// Get Solscan URL for address
-export function getSolscanAddressUrl(address: string): string {
-  return `https://solscan.io/account/${address}`;
 }

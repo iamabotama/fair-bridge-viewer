@@ -1,186 +1,176 @@
 /**
  * TransferDetail Component
- * Modal overlay showing full transaction details
- * Neo-brutalist design: Overlapping card with chunky borders
+ * Modal showing detailed transfer information
+ * Neo-brutalist design with bold borders
  */
 
-import { X, ExternalLink, Copy } from "lucide-react";
+import { X, Copy, ExternalLink } from "lucide-react";
+import { format } from "date-fns";
 import { toast } from "sonner";
-import type { TransferDisplay } from "@/types/transfer";
-import { cn, copyToClipboard, formatFullTimestamp, formatSolAmount, formatTokenAmount, getSolscanUrl, getSolscanAddressUrl } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import type { Transfer } from "@/types/transfer";
 
 interface TransferDetailProps {
-  transfer: TransferDisplay | null;
+  transfer: Transfer;
   onClose: () => void;
 }
 
 export default function TransferDetail({ transfer, onClose }: TransferDetailProps) {
-  if (!transfer) return null;
-  
-  const isIncoming = transfer.type === 'incoming';
-  const displayAmount = transfer.transferType === 'SOL' 
-    ? formatSolAmount(transfer.amount) 
-    : formatTokenAmount(transfer.amount);
-  
-  const handleCopy = async (text: string, label: string) => {
-    const success = await copyToClipboard(text);
-    if (success) {
-      toast.success(`${label} copied to clipboard`);
-    } else {
+  const isIncoming = transfer.direction === 'IN';
+  const directionColor = isIncoming ? 'bg-cyan-500' : 'bg-pink-500';
+
+  const copyToClipboard = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(`${label} copied!`);
+    } catch (err) {
       toast.error('Failed to copy');
     }
   };
-  
-  const openInExplorer = (signature: string) => {
-    window.open(`https://solscan.io/tx/${signature}`, '_blank');
+
+  const formatAmount = (amount: number) => {
+    if (amount === 0) return '0';
+    if (amount < 0.000001) return amount.toExponential(6);
+    if (amount < 1) return amount.toFixed(9);
+    return amount.toLocaleString(undefined, { maximumFractionDigits: 9 });
   };
-  
+
+  const fullDate = format(new Date(transfer.timestamp * 1000), 'PPpp');
+
   return (
-    <div 
-      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
-      onClick={onClose}
-    >
-      <div 
-        className="bg-background brutalist-border max-w-2xl w-full max-h-[90vh] overflow-y-auto"
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50" onClick={onClose}>
+      <div
+        className="bg-white border-[4px] border-black max-w-2xl w-full max-h-[90vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="brutalist-border border-b-3 p-6 flex items-center justify-between">
-          <h2 className="text-2xl font-bold">Transfer Details</h2>
-          <button
+        <div className={`${directionColor} p-6 border-b-[4px] border-black flex items-center justify-between`}>
+          <h2 className="font-black text-2xl uppercase text-white">
+            Transfer Details
+          </h2>
+          <Button
             onClick={onClose}
-            className="p-2 hover:bg-muted transition-colors"
+            variant="ghost"
+            size="icon"
+            className="text-white hover:bg-white/20"
           >
-            <X className="w-6 h-6" />
-          </button>
+            <X className="h-6 w-6" />
+          </Button>
         </div>
-        
+
         {/* Content */}
         <div className="p-6 space-y-6">
-          {/* Transfer Type Badge */}
+          {/* Direction Badge */}
           <div className="flex items-center gap-3">
-            <div className={cn(
-              "brutalist-border px-4 py-2 font-bold uppercase tracking-wide",
-              isIncoming ? "bg-primary text-primary-foreground" : "bg-accent text-accent-foreground"
-            )}>
-              {isIncoming ? 'Incoming' : 'Outgoing'} Transfer
-            </div>
-            <div className="brutalist-border px-4 py-2 font-bold mono">
-              {transfer.transferType}
-            </div>
+            <span className={`px-4 py-2 font-bold text-lg uppercase border-[3px] border-black ${isIncoming ? 'bg-cyan-200' : 'bg-pink-200'}`}>
+              {isIncoming ? '↓ Incoming' : '↑ Outgoing'}
+            </span>
+            <span className={`px-4 py-2 font-bold text-lg uppercase border-[3px] border-black ${transfer.type === 'SOL' ? 'bg-purple-200' : 'bg-green-200'}`}>
+              {transfer.type}
+            </span>
           </div>
-          
+
           {/* Amount */}
-          <div>
-            <label className="text-sm text-muted-foreground uppercase tracking-wide font-semibold">Amount</label>
-            <div className={cn(
-              "text-4xl font-bold mono mt-2",
-              isIncoming ? "text-primary" : "text-accent"
-            )}>
-              {isIncoming ? '+' : '-'} {displayAmount} {transfer.transferType}
+          <div className="border-[3px] border-black p-4 bg-gray-50">
+            <div className="text-sm font-bold uppercase mb-1">Amount</div>
+            <div className={`text-3xl font-black font-mono ${isIncoming ? 'text-cyan-600' : 'text-pink-600'}`}>
+              {isIncoming ? '+' : '-'}{formatAmount(transfer.amount)} {transfer.token}
             </div>
           </div>
-          
-          {/* Signature */}
-          <div>
-            <label className="text-sm text-muted-foreground uppercase tracking-wide font-semibold">Transaction Signature</label>
-            <div className="flex items-center gap-2 mt-2">
-              <code className="mono text-sm break-all flex-1 bg-muted p-3 brutalist-border">
-                {transfer.signature}
-              </code>
-              <Button
-                variant="outline"
-                size="icon"
-                onClick={() => handleCopy(transfer.signature, 'Signature')}
-                className="brutalist-border"
-              >
-                <Copy className="w-4 h-4" />
-              </Button>
-              <Button
-                variant="outline"
-                size="icon"
-                onClick={() => openInExplorer(transfer.signature)}
-                className="brutalist-border"
-              >
-                <ExternalLink className="w-4 h-4" />
-              </Button>
-            </div>
+
+          {/* Timestamp */}
+          <div className="border-[3px] border-black p-4">
+            <div className="text-sm font-bold uppercase mb-1">Timestamp</div>
+            <div className="font-mono text-sm">{fullDate}</div>
           </div>
-          
+
           {/* From Address */}
-          <div>
-            <label className="text-sm text-muted-foreground uppercase tracking-wide font-semibold">From</label>
-            <div className="flex items-center gap-2 mt-2">
-              <code className="mono text-sm break-all flex-1 bg-muted p-3 brutalist-border">
+          <div className="border-[3px] border-black p-4">
+            <div className="text-sm font-bold uppercase mb-2">From</div>
+            <div className="flex items-center gap-2">
+              <code className="font-mono text-xs flex-1 break-all bg-gray-100 p-2">
                 {transfer.from}
               </code>
               <Button
+                size="sm"
                 variant="outline"
-                size="icon"
-                onClick={() => handleCopy(transfer.from, 'From address')}
-                className="brutalist-border"
+                onClick={() => copyToClipboard(transfer.from, 'From address')}
+                className="border-[2px] border-black"
               >
-                <Copy className="w-4 h-4" />
+                <Copy className="h-4 w-4" />
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => window.open(`https://solscan.io/account/${transfer.from}`, '_blank')}
+                className="border-[2px] border-black"
+              >
+                <ExternalLink className="h-4 w-4" />
               </Button>
             </div>
           </div>
-          
+
           {/* To Address */}
-          <div>
-            <label className="text-sm text-muted-foreground uppercase tracking-wide font-semibold">To</label>
-            <div className="flex items-center gap-2 mt-2">
-              <code className="mono text-sm break-all flex-1 bg-muted p-3 brutalist-border">
+          <div className="border-[3px] border-black p-4">
+            <div className="text-sm font-bold uppercase mb-2">To</div>
+            <div className="flex items-center gap-2">
+              <code className="font-mono text-xs flex-1 break-all bg-gray-100 p-2">
                 {transfer.to}
               </code>
               <Button
+                size="sm"
                 variant="outline"
-                size="icon"
-                onClick={() => handleCopy(transfer.to, 'To address')}
-                className="brutalist-border"
+                onClick={() => copyToClipboard(transfer.to, 'To address')}
+                className="border-[2px] border-black"
               >
-                <Copy className="w-4 h-4" />
+                <Copy className="h-4 w-4" />
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => window.open(`https://solscan.io/account/${transfer.to}`, '_blank')}
+                className="border-[2px] border-black"
+              >
+                <ExternalLink className="h-4 w-4" />
               </Button>
             </div>
           </div>
-          
-          {/* Token Mint (if token transfer) */}
-          {transfer.token && (
-            <div>
-              <label className="text-sm text-muted-foreground uppercase tracking-wide font-semibold">Token Mint</label>
-              <div className="flex items-center gap-2 mt-2">
-                <code className="mono text-sm break-all flex-1 bg-muted p-3 brutalist-border">
-                  {transfer.token}
-                </code>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => handleCopy(transfer.token!, 'Token mint')}
-                  className="brutalist-border"
-                >
-                  <Copy className="w-4 h-4" />
-                </Button>
-              </div>
-            </div>
-          )}
-          
-          {/* Metadata Grid */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="text-sm text-muted-foreground uppercase tracking-wide font-semibold">Timestamp</label>
-              <div className="mono text-sm mt-2">{formatFullTimestamp(transfer.timestamp)}</div>
-            </div>
-            
-            <div>
-              <label className="text-sm text-muted-foreground uppercase tracking-wide font-semibold">Slot</label>
-              <div className="mono text-sm mt-2">{transfer.slot.toLocaleString()}</div>
-            </div>
-            
-            <div className="col-span-2">
-              <label className="text-sm text-muted-foreground uppercase tracking-wide font-semibold">Source</label>
-              <div className="text-sm mt-2">{transfer.source.replace(/_/g, ' ')}</div>
+
+          {/* Signature */}
+          <div className="border-[3px] border-black p-4">
+            <div className="text-sm font-bold uppercase mb-2">Transaction Signature</div>
+            <div className="flex items-center gap-2">
+              <code className="font-mono text-xs flex-1 break-all bg-gray-100 p-2">
+                {transfer.signature}
+              </code>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => copyToClipboard(transfer.signature, 'Signature')}
+                className="border-[2px] border-black"
+              >
+                <Copy className="h-4 w-4" />
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => window.open(`https://solscan.io/tx/${transfer.signature}`, '_blank')}
+                className="border-[2px] border-black"
+              >
+                <ExternalLink className="h-4 w-4" />
+              </Button>
             </div>
           </div>
+        </div>
+
+        {/* Footer */}
+        <div className="p-6 border-t-[4px] border-black bg-gray-50 flex justify-end">
+          <Button
+            onClick={onClose}
+            className="bg-black text-white border-[3px] border-black hover:bg-gray-800 font-bold uppercase px-8"
+          >
+            Close
+          </Button>
         </div>
       </div>
     </div>
