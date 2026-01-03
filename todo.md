@@ -19,7 +19,7 @@
 - [ ] Support multiple wallets (search any address)
 - [ ] CSV export functionality
 - [ ] Real token symbols (GOR, GORBHOUSE, GLB) instead of mint addresses
-- [ ] Pagination for large transfer lists
+- [x] Pagination for large transfer lists
 - [ ] Date range filtering
 
 
@@ -35,3 +35,20 @@
 - [x] Calculate per-wallet: # ins, # outs, total in, total out, remaining balance
 - [x] Use monospace font and neon green/cyan glowing borders
 - [x] Refine aesthetic to exactly match provided index.html (scanlines, exact colors, panel styles)
+
+## New Redesign Requirements 🎨
+- [x] Move logo to small size in upper left corner
+- [x] Change title to "Fair Bridge Viewer"
+- [x] Add stats dashboard across top rows with multiple info boxes:
+  - [x] RPC Server info
+  - [x] Total transfers count
+  - [x] Number of unique wallets
+  - [x] Total IN amount
+  - [x] Total OUT amount
+  - [x] Current bridge balance
+  - [x] Tokens in bridge (scrollable box)
+- [x] Add stacked area chart showing daily in/out activity over time
+- [x] Make wallets collapsed by default
+- [x] Add search bar for wallet ID lookup
+- [x] Limit wallet display to 20 at a time with pagination
+- [x] Add more spacing to wallet headers for better UX

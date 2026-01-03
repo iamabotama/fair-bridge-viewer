@@ -1,241 +1,499 @@
-import { useState, useEffect } from 'react';
-import { RefreshCw } from 'lucide-react';
-import { trpc } from '../lib/trpc';
-import { formatDistanceToNow } from 'date-fns';
+import { useState, useEffect } from "react";
+import { trpc } from "@/lib/trpc";
+import { toast } from "sonner";
+import { Loader2, Search, ChevronDown, ChevronUp } from "lucide-react";
+import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 
 interface Transfer {
   signature: string;
   timestamp: number;
-  type: 'SOL' | 'TOKEN';
+  type: "SOL" | "TOKEN";
+  direction: "IN" | "OUT";
   from: string;
   to: string;
   amount: number;
   token?: string;
-  direction: 'IN' | 'OUT';
+  mint?: string;
 }
 
 interface WalletSummary {
-  address: string;
+  wallet: string;
+  transfers: Transfer[];
   inCount: number;
   outCount: number;
   totalIn: number;
   totalOut: number;
   balance: number;
-  transfers: Transfer[];
 }
 
+const WALLET_ADDRESS = "GRBGN55vQpZKdVGTgwykstdj4PrguVk22QZdY3t4qCpx";
+
 export default function Home() {
-  const [walletAddress] = useState('GRBGN55vQpZKdVGTgwykstdj4PrguVk22QZdY3t4qCpx');
   const [transfers, setTransfers] = useState<Transfer[]>([]);
-  const [walletSummaries, setWalletSummaries] = useState<WalletSummary[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [expandedWallets, setExpandedWallets] = useState<Set<string>>(new Set());
+  const [currentPage, setCurrentPage] = useState(1);
+  const WALLETS_PER_PAGE = 20;
 
   const refreshMutation = trpc.transfers.refresh.useMutation();
 
+  // Load transfers on mount
+  useEffect(() => {
+    loadTransfers();
+  }, []);
+
   const loadTransfers = async () => {
-    setLoading(true);
     try {
       const response = await fetch(`/transfers_cache.json?t=${Date.now()}`);
+      if (!response.ok) throw new Error("Failed to load cache");
       const data = await response.json();
-      const allTransfers = data.transfers || [];
-      setTransfers(allTransfers);
-      
-      // Group by wallet
-      groupTransfersByWallet(allTransfers);
-    } catch (error) {
-      console.error('Error loading transfers:', error);
+      setTransfers(data.transfers || []);
+    } catch (err) {
+      toast.error("Failed to load transfers");
+      console.error(err);
     } finally {
       setLoading(false);
     }
   };
 
-  const groupTransfersByWallet = (allTransfers: Transfer[]) => {
-    const walletMap = new Map<string, WalletSummary>();
-
-    allTransfers.forEach(transfer => {
-      const counterparty = transfer.direction === 'IN' ? transfer.from : transfer.to;
-      
-      if (!walletMap.has(counterparty)) {
-        walletMap.set(counterparty, {
-          address: counterparty,
-          inCount: 0,
-          outCount: 0,
-          totalIn: 0,
-          totalOut: 0,
-          balance: 0,
-          transfers: []
-        });
-      }
-
-      const summary = walletMap.get(counterparty)!;
-      summary.transfers.push(transfer);
-
-      if (transfer.direction === 'IN') {
-        summary.inCount++;
-        summary.totalIn += transfer.amount;
-      } else {
-        summary.outCount++;
-        summary.totalOut += transfer.amount;
-      }
-      summary.balance = summary.totalIn - summary.totalOut;
-    });
-
-    // Sort wallets by total volume
-    const sorted = Array.from(walletMap.values()).sort((a, b) => 
-      (b.totalIn + b.totalOut) - (a.totalIn + a.totalOut)
-    );
-
-    setWalletSummaries(sorted);
-  };
-
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await refreshMutation.mutateAsync({ walletAddress });
+      await refreshMutation.mutateAsync({ walletAddress: WALLET_ADDRESS });
       await loadTransfers();
-    } catch (error) {
-      console.error('Refresh error:', error);
+      toast.success("Transfers refreshed successfully");
+    } catch (err) {
+      toast.error("Failed to refresh transfers");
     } finally {
       setRefreshing(false);
     }
   };
 
-  useEffect(() => {
-    loadTransfers();
-    // Auto-refresh on mount
-    handleRefresh();
-  }, []);
+  // Calculate wallet summaries
+  const walletSummaries: WalletSummary[] = (() => {
+    const walletMap = new Map<string, Transfer[]>();
+    
+    transfers.forEach(transfer => {
+      const counterparty = transfer.direction === "IN" ? transfer.from : transfer.to;
+      if (!walletMap.has(counterparty)) {
+        walletMap.set(counterparty, []);
+      }
+      walletMap.get(counterparty)!.push(transfer);
+    });
 
-  const truncateAddress = (addr: string) => {
-    return `${addr.slice(0, 4)}...${addr.slice(-4)}`;
+    return Array.from(walletMap.entries()).map(([wallet, transfers]) => {
+      const inTransfers = transfers.filter(t => t.direction === "IN");
+      const outTransfers = transfers.filter(t => t.direction === "OUT");
+      const totalIn = inTransfers.reduce((sum, t) => sum + t.amount, 0);
+      const totalOut = outTransfers.reduce((sum, t) => sum + t.amount, 0);
+
+      return {
+        wallet,
+        transfers: transfers.sort((a, b) => b.timestamp - a.timestamp),
+        inCount: inTransfers.length,
+        outCount: outTransfers.length,
+        totalIn,
+        totalOut,
+        balance: totalIn - totalOut,
+      };
+    }).sort((a, b) => b.balance - a.balance);
+  })();
+
+  // Filter wallets by search query
+  const filteredWallets = searchQuery.trim()
+    ? walletSummaries.filter(w => w.wallet.toLowerCase().includes(searchQuery.toLowerCase()))
+    : walletSummaries;
+
+  // Paginate wallets
+  const totalPages = Math.ceil(filteredWallets.length / WALLETS_PER_PAGE);
+  const paginatedWallets = filteredWallets.slice(
+    (currentPage - 1) * WALLETS_PER_PAGE,
+    currentPage * WALLETS_PER_PAGE
+  );
+
+  // Calculate global stats
+  const totalIn = transfers.filter(t => t.direction === "IN").reduce((sum, t) => sum + t.amount, 0);
+  const totalOut = transfers.filter(t => t.direction === "OUT").reduce((sum, t) => sum + t.amount, 0);
+  const stats = {
+    totalTransfers: transfers.length,
+    uniqueWallets: walletSummaries.length,
+    totalIn,
+    totalOut,
+    currentBalance: totalIn - totalOut,
   };
+
+  // Get unique tokens
+  const uniqueTokens = Array.from(new Set(transfers.filter(t => t.token).map(t => t.token)));
+
+  const toggleWallet = (wallet: string) => {
+    const newExpanded = new Set(expandedWallets);
+    if (newExpanded.has(wallet)) {
+      newExpanded.delete(wallet);
+    } else {
+      newExpanded.add(wallet);
+    }
+    setExpandedWallets(newExpanded);
+  };
+
+  const formatNumber = (num: number) => {
+    return new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 }).format(num);
+  };
+
+  // Calculate daily activity for chart
+  const getDailyActivity = () => {
+    const dailyMap = new Map<string, { in: number; out: number }>();
+    
+    transfers.forEach(transfer => {
+      const date = new Date(transfer.timestamp);
+      const dateKey = `${date.getMonth() + 1}/${date.getDate()}`;
+      
+      if (!dailyMap.has(dateKey)) {
+        dailyMap.set(dateKey, { in: 0, out: 0 });
+      }
+      
+      const day = dailyMap.get(dateKey)!;
+      if (transfer.direction === "IN") {
+        day.in += transfer.amount;
+      } else {
+        day.out += transfer.amount;
+      }
+    });
+    
+    // Convert to array and sort by date
+    const result = Array.from(dailyMap.entries())
+      .map(([date, data]) => ({
+        date,
+        in: Math.round(data.in),
+        out: Math.round(data.out),
+      }))
+      .sort((a, b) => {
+        const [aMonth, aDay] = a.date.split('/').map(Number);
+        const [bMonth, bDay] = b.date.split('/').map(Number);
+        if (aMonth !== bMonth) return aMonth - bMonth;
+        return aDay - bDay;
+      });
+    
+    // Return last 30 days
+    return result.slice(-30);
+  };
+
+  const formatTime = (timestamp: number) => {
+    const date = new Date(timestamp);
+    const now = new Date();
+    const diffMs = now.getTime() - date.getTime();
+    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+    
+    if (diffDays === 0) return 'today';
+    if (diffDays === 1) return 'yesterday';
+    if (diffDays < 7) return `${diffDays} days ago`;
+    if (diffDays < 30) return `${Math.floor(diffDays / 7)} weeks ago`;
+    return `${Math.floor(diffDays / 30)} months ago`;
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <Loader2 className="h-12 w-12 animate-spin glow-text" />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen p-5 relative z-10">
-      {/* Header */}
-      <div className="panel glow-border mb-5 flex justify-between items-center p-4">
-        <div className="flex items-center gap-5">
-          <img src="/gb_logo.png" alt="Gorboy Logo" className="w-16 h-16" style={{filter: 'drop-shadow(0 0 10px rgba(0, 255, 159, 0.5))'}} />
-          <div>
-            <h1 className="text-3xl uppercase tracking-wider glow-text">SOLANA TRANSFER VIEWER</h1>
-            <div className="text-xs opacity-60 mt-1 uppercase">ESCROW BRIDGE MONITOR • {walletAddress}</div>
-          </div>
-        </div>
+      {/* Header with Logo and Title */}
+      <div className="flex items-center gap-4 mb-5">
+        <img 
+          src="/gb_logo.png" 
+          alt="Gorboy Logo" 
+          className="w-12 h-12" 
+          style={{filter: 'drop-shadow(0 0 8px rgba(0, 255, 159, 0.5))'}} 
+        />
+        <h1 className="text-4xl uppercase tracking-wider glow-text font-bold">FAIR BRIDGE VIEWER</h1>
         <button
           onClick={handleRefresh}
           disabled={refreshing}
-          className="panel px-5 py-2 uppercase text-sm pulse glow-text hover:bg-[rgba(0,255,159,0.1)] transition-colors"
+          className="ml-auto px-4 py-2 bg-[rgba(0,255,159,0.1)] border border-[#00ff9f] rounded text-[#00ff9f] hover:bg-[rgba(0,255,159,0.2)] transition-all disabled:opacity-50 flex items-center gap-2"
         >
-          <RefreshCw className={`inline-block w-4 h-4 mr-2 ${refreshing ? 'animate-spin' : ''}`} />
-          {refreshing ? 'REFRESHING...' : 'REFRESH'}
+          <Loader2 className={refreshing ? "h-4 w-4 animate-spin" : "h-4 w-4"} />
+          {refreshing ? "REFRESHING..." : "REFRESH"}
         </button>
       </div>
 
-      {/* Top Section: All Transfers */}
-      <div className="panel glow-border mb-5 p-4">
-        <div className="text-sm uppercase tracking-wider glow-text mb-3 pb-2 border-b border-[rgba(0,255,159,0.3)]">📊 ALL TRANSFERS • CHRONOLOGICAL VIEW</div>
-        <div className="overflow-auto overflow-x-auto" style={{maxHeight: '300px'}}>
-          <table className="w-full text-xs">
-            <thead className="sticky top-0 bg-[rgba(0,20,40,0.95)]">
-              <tr className="border-b border-[#00ff9f] opacity-60">
-                <th className="p-2 text-left uppercase">Time</th>
-                <th className="p-2 text-left uppercase">Type</th>
-                <th className="p-2 text-left uppercase">From</th>
-                <th className="p-2 text-left uppercase">To</th>
-                <th className="p-2 text-right uppercase">Amount</th>
-                <th className="p-2 text-left uppercase">Token</th>
-              </tr>
-            </thead>
-            <tbody>
-              {transfers.map((transfer, idx) => (
-                <tr key={idx} className="border-b border-[rgba(0,255,159,0.1)] hover:bg-[rgba(0,255,159,0.05)]">
-                  <td className="p-2 opacity-60">{formatDistanceToNow(transfer.timestamp, { addSuffix: true })}</td>
-                  <td className="p-2">
-                    <span className="px-2 py-1 bg-[rgba(0,255,159,0.2)] border border-[#00ff9f] rounded text-[10px]">
-                      {transfer.type}
-                    </span>
-                  </td>
-                  <td className="p-2 font-mono">{truncateAddress(transfer.from)}</td>
-                  <td className="p-2 font-mono">{truncateAddress(transfer.to)}</td>
-                  <td className="p-2 text-right glow-text">
-                    {transfer.direction === 'IN' ? '+' : '-'}{transfer.amount.toLocaleString()}
-                  </td>
-                  <td className="p-2 font-mono text-[10px]">{transfer.token || 'SOL'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {/* Stats Dashboard */}
+      <div className="grid grid-cols-4 gap-4 mb-5">
+        {/* RPC Server Info */}
+        <div className="panel glow-border p-4">
+          <div className="text-xs uppercase tracking-wider opacity-60 mb-2">RPC Server</div>
+          <div className="text-sm glow-text font-mono">Helius API</div>
+          <div className="text-xs opacity-40 mt-1">Mainnet-Beta</div>
+        </div>
+
+        {/* Total Transfers */}
+        <div className="panel glow-border p-4">
+          <div className="text-xs uppercase tracking-wider opacity-60 mb-2">Total Transfers</div>
+          <div className="text-2xl glow-text font-bold">{stats.totalTransfers}</div>
+        </div>
+
+        {/* Unique Wallets */}
+        <div className="panel glow-border p-4">
+          <div className="text-xs uppercase tracking-wider opacity-60 mb-2">Unique Wallets</div>
+          <div className="text-2xl glow-text font-bold">{stats.uniqueWallets}</div>
+        </div>
+
+        {/* Bridge Address */}
+        <div className="panel glow-border p-4">
+          <div className="text-xs uppercase tracking-wider opacity-60 mb-2">Bridge Address</div>
+          <div className="text-xs font-mono opacity-80">{WALLET_ADDRESS.slice(0, 8)}...{WALLET_ADDRESS.slice(-8)}</div>
         </div>
       </div>
 
-      {/* Bottom Section: Wallet Summaries */}
+      {/* Activity Chart */}
+      <div className="panel glow-border p-4 mb-5">
+        <div className="text-xs uppercase tracking-wider opacity-60 mb-3">Daily Activity • Stacked Area Chart</div>
+        <ResponsiveContainer width="100%" height={200}>
+          <AreaChart data={getDailyActivity()}>
+            <defs>
+              <linearGradient id="colorIn" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="#00ff9f" stopOpacity={0.8}/>
+                <stop offset="95%" stopColor="#00ff9f" stopOpacity={0.1}/>
+              </linearGradient>
+              <linearGradient id="colorOut" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="#ff4444" stopOpacity={0.8}/>
+                <stop offset="95%" stopColor="#ff4444" stopOpacity={0.1}/>
+              </linearGradient>
+            </defs>
+            <CartesianGrid strokeDasharray="3 3" stroke="rgba(0,255,159,0.1)" />
+            <XAxis 
+              dataKey="date" 
+              stroke="#00ff9f" 
+              style={{ fontSize: '10px', fontFamily: 'Share Tech Mono, monospace' }}
+            />
+            <YAxis 
+              stroke="#00ff9f" 
+              style={{ fontSize: '10px', fontFamily: 'Share Tech Mono, monospace' }}
+            />
+            <Tooltip 
+              contentStyle={{
+                backgroundColor: 'rgba(0, 20, 40, 0.95)',
+                border: '1px solid #00ff9f',
+                borderRadius: '4px',
+                fontFamily: 'Share Tech Mono, monospace',
+                fontSize: '11px'
+              }}
+            />
+            <Legend 
+              wrapperStyle={{
+                fontFamily: 'Share Tech Mono, monospace',
+                fontSize: '11px'
+              }}
+            />
+            <Area 
+              type="monotone" 
+              dataKey="in" 
+              stackId="1" 
+              stroke="#00ff9f" 
+              fill="url(#colorIn)" 
+              name="IN"
+            />
+            <Area 
+              type="monotone" 
+              dataKey="out" 
+              stackId="1" 
+              stroke="#ff4444" 
+              fill="url(#colorOut)" 
+              name="OUT"
+            />
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
+
+      {/* Second Row Stats */}
+      <div className="grid grid-cols-4 gap-4 mb-5">
+        {/* Total IN */}
+        <div className="panel glow-border p-4">
+          <div className="text-xs uppercase tracking-wider opacity-60 mb-2">Total IN</div>
+          <div className="text-xl glow-text font-bold text-green-400">+{formatNumber(stats.totalIn)}</div>
+        </div>
+
+        {/* Total OUT */}
+        <div className="panel glow-border p-4">
+          <div className="text-xs uppercase tracking-wider opacity-60 mb-2">Total OUT</div>
+          <div className="text-xl glow-text font-bold text-red-400">-{formatNumber(stats.totalOut)}</div>
+        </div>
+
+        {/* Current Balance */}
+        <div className="panel glow-border p-4">
+          <div className="text-xs uppercase tracking-wider opacity-60 mb-2">Current Balance</div>
+          <div className="text-xl glow-text font-bold">{formatNumber(stats.currentBalance)}</div>
+        </div>
+
+        {/* Tokens in Bridge */}
+        <div className="panel glow-border p-4">
+          <div className="text-xs uppercase tracking-wider opacity-60 mb-2">Tokens in Bridge</div>
+          <div className="overflow-auto" style={{maxHeight: '60px'}}>
+            {uniqueTokens.length > 0 ? (
+              <div className="space-y-1">
+                {uniqueTokens.map((token, idx) => (
+                  <div key={idx} className="text-xs font-mono opacity-70">{token}</div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-xs opacity-40">No tokens</div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Wallet Search */}
+      <div className="panel glow-border p-4 mb-5">
+        <div className="flex items-center gap-3">
+          <Search className="h-5 w-5 opacity-60" />
+          <Input
+            placeholder="Search for your wallet address..."
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setCurrentPage(1); // Reset to first page on search
+            }}
+            className="flex-1 bg-[rgba(0,20,40,0.5)] border-[rgba(0,255,159,0.3)] text-[#00ff9f] placeholder:text-[rgba(0,255,159,0.4)]"
+          />
+          {searchQuery && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setSearchQuery("");
+                setCurrentPage(1);
+              }}
+              className="border-[#00ff9f] text-[#00ff9f]"
+            >
+              Clear
+            </Button>
+          )}
+        </div>
+        <div className="text-xs opacity-40 mt-2">
+          Showing {paginatedWallets.length} of {filteredWallets.length} wallets
+        </div>
+      </div>
+
+      {/* Wallet Summaries - Collapsible */}
       <div className="panel glow-border p-4">
-        <div className="text-sm uppercase tracking-wider glow-text mb-3 pb-2 border-b border-[rgba(0,255,159,0.3)]">💼 WALLET SUMMARIES • GROUPED BY COUNTERPARTY</div>
-        <div className="space-y-4">
-          {walletSummaries.map((wallet, idx) => (
-            <div key={idx} className="border border-[rgba(0,255,159,0.3)] rounded p-4 bg-[rgba(0,255,159,0.02)]">
-              {/* Wallet Header */}
-              <div className="flex justify-between items-center mb-3 pb-2 border-b border-[rgba(0,255,159,0.2)]">
-                <div className="font-mono text-sm glow-text">{wallet.address}</div>
-                <div className="flex gap-4 text-xs">
-                  <span className="opacity-60">IN: <span className="text-[#00ff9f]">{wallet.inCount}</span></span>
-                  <span className="opacity-60">OUT: <span className="text-[#00ff9f]">{wallet.outCount}</span></span>
-                  <span className="opacity-60">TOTAL IN: <span className="text-[#00ff9f] glow-text">{wallet.totalIn.toLocaleString()}</span></span>
-                  <span className="opacity-60">TOTAL OUT: <span className="text-[#00ff9f] glow-text">{wallet.totalOut.toLocaleString()}</span></span>
-                  <span className="opacity-60">BALANCE: <span className="text-[#00ff9f] glow-text">{wallet.balance.toLocaleString()}</span></span>
-                </div>
-              </div>
-
-              {/* Wallet Transfers */}
-              <div className="overflow-auto overflow-x-auto" style={{maxHeight: '200px'}}>
-                <table className="w-full text-xs">
-                  <thead className="sticky top-0 bg-[rgba(0,20,40,0.95)]">
-                    <tr className="border-b border-[rgba(0,255,159,0.2)] opacity-60">
-                      <th className="p-1 text-left uppercase text-[10px]">Time</th>
-                      <th className="p-1 text-left uppercase text-[10px]">Type</th>
-                      <th className="p-1 text-left uppercase text-[10px]">Direction</th>
-                      <th className="p-1 text-right uppercase text-[10px]">Amount</th>
-                      <th className="p-1 text-left uppercase text-[10px]">Token</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {wallet.transfers
-                      .sort((a, b) => b.timestamp - a.timestamp)
-                      .map((transfer, tidx) => (
-                        <tr key={tidx} className="border-b border-[rgba(0,255,159,0.05)] hover:bg-[rgba(0,255,159,0.03)]">
-                          <td className="p-1 opacity-60 text-[10px]">{formatDistanceToNow(transfer.timestamp, { addSuffix: true })}</td>
-                          <td className="p-1">
-                            <span className="px-1 py-0.5 bg-[rgba(0,255,159,0.1)] border border-[rgba(0,255,159,0.3)] rounded text-[9px]">
-                              {transfer.type}
-                            </span>
-                          </td>
-                          <td className="p-1">
-                            <span className={`px-1 py-0.5 rounded text-[9px] ${
-                              transfer.direction === 'IN' 
-                                ? 'bg-[rgba(0,255,159,0.2)] text-[#00ff9f]' 
-                                : 'bg-[rgba(255,0,100,0.2)] text-[#ff0064]'
-                            }`}>
-                              {transfer.direction.toUpperCase()}
-                            </span>
-                          </td>
-                          <td className="p-1 text-right glow-text text-[11px]">
-                            {transfer.direction === 'IN' ? '+' : '-'}{transfer.amount.toLocaleString()}
-                          </td>
-                          <td className="p-1 font-mono text-[9px]">{transfer.token || 'SOL'}</td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ))}
+        <div className="text-sm uppercase tracking-wider glow-text mb-4 pb-2 border-b border-[rgba(0,255,159,0.3)]">
+          💼 WALLET SUMMARIES • GROUPED BY COUNTERPARTY
         </div>
-      </div>
+        
+        <div className="space-y-3">
+          {paginatedWallets.map((wallet, idx) => {
+            const isExpanded = expandedWallets.has(wallet.wallet);
+            
+            return (
+              <div key={idx} className="border border-[rgba(0,255,159,0.3)] rounded bg-[rgba(0,255,159,0.02)]">
+                {/* Wallet Header - Clickable */}
+                <div
+                  onClick={() => toggleWallet(wallet.wallet)}
+                  className="p-4 cursor-pointer hover:bg-[rgba(0,255,159,0.05)] transition-all"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-4 flex-1">
+                      <div className="font-mono text-sm glow-text">
+                        {wallet.wallet.slice(0, 8)}...{wallet.wallet.slice(-8)}
+                      </div>
+                      <div className="flex gap-4 text-xs">
+                        <span className="text-green-400">IN: {wallet.inCount}</span>
+                        <span className="text-red-400">OUT: {wallet.outCount}</span>
+                        <span className="opacity-60">|</span>
+                        <span className="text-green-400">+{formatNumber(wallet.totalIn)}</span>
+                        <span className="text-red-400">-{formatNumber(wallet.totalOut)}</span>
+                        <span className="opacity-60">|</span>
+                        <span className="glow-text font-bold">BAL: {formatNumber(wallet.balance)}</span>
+                      </div>
+                    </div>
+                    {isExpanded ? (
+                      <ChevronUp className="h-5 w-5 opacity-60" />
+                    ) : (
+                      <ChevronDown className="h-5 w-5 opacity-60" />
+                    )}
+                  </div>
+                </div>
 
-      {/* Footer */}
-      <div className="text-center mt-5 text-xs opacity-60">
-        <span className="pulse glow-text">●</span> LIVE MONITORING ACTIVE • AUTO-REFRESH: 30s INTERVAL • GORBAGANA BRIDGE NETWORK v1.0
+                {/* Wallet Transfers - Expandable */}
+                {isExpanded && (
+                  <div className="border-t border-[rgba(0,255,159,0.3)] p-4 bg-[rgba(0,20,40,0.3)]">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-[rgba(0,255,159,0.3)] opacity-60">
+                          <th className="text-left p-2">Time</th>
+                          <th className="text-left p-2">Type</th>
+                          <th className="text-left p-2">Direction</th>
+                          <th className="text-right p-2">Amount</th>
+                          <th className="text-left p-2">Token</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {wallet.transfers.map((transfer, tidx) => (
+                          <tr key={tidx} className="border-b border-[rgba(0,255,159,0.1)] hover:bg-[rgba(0,255,159,0.05)]">
+                            <td className="p-2 opacity-60">{formatTime(transfer.timestamp)}</td>
+                            <td className="p-2">
+                              <span className="px-2 py-1 rounded text-[10px] bg-[rgba(0,255,159,0.1)] border border-[rgba(0,255,159,0.3)]">
+                                {transfer.type}
+                              </span>
+                            </td>
+                            <td className="p-2">
+                              <span className={`px-2 py-1 rounded text-[10px] ${
+                                transfer.direction === "IN" 
+                                  ? "bg-green-500/10 border border-green-500/30 text-green-400" 
+                                  : "bg-red-500/10 border border-red-500/30 text-red-400"
+                              }`}>
+                                {transfer.direction}
+                              </span>
+                            </td>
+                            <td className={`p-2 text-right font-mono ${
+                              transfer.direction === "IN" ? "text-green-400" : "text-red-400"
+                            }`}>
+                              {transfer.direction === "IN" ? "+" : "-"}{formatNumber(transfer.amount)}
+                            </td>
+                            <td className="p-2 font-mono text-[10px] opacity-60">{transfer.token || 'SOL'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Pagination */}
+        {totalPages > 1 && (
+          <div className="flex items-center justify-center gap-2 mt-4 pt-4 border-t border-[rgba(0,255,159,0.3)]">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+              disabled={currentPage === 1}
+              className="border-[#00ff9f] text-[#00ff9f]"
+            >
+              Previous
+            </Button>
+            <span className="text-sm opacity-60">
+              Page {currentPage} of {totalPages}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+              disabled={currentPage === totalPages}
+              className="border-[#00ff9f] text-[#00ff9f]"
+            >
+              Next
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );
