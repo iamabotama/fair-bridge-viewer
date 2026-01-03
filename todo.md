@@ -52,3 +52,6 @@
 - [x] Add search bar for wallet ID lookup
 - [x] Limit wallet display to 20 at a time with pagination
 - [x] Add more spacing to wallet headers for better UX
+
+## Quick Fixes 🔧
+- [x] Reduce logo size to proper dimensions (32px - w-8 h-8)

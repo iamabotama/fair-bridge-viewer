@@ -209,7 +209,7 @@ export default function Home() {
         <img 
           src="/gb_logo.png" 
           alt="Gorboy Logo" 
-          className="w-12 h-12" 
+          className="w-8 h-8" 
           style={{filter: 'drop-shadow(0 0 8px rgba(0, 255, 159, 0.5))'}} 
         />
         <h1 className="text-4xl uppercase tracking-wider glow-text font-bold">FAIR BRIDGE VIEWER</h1>
